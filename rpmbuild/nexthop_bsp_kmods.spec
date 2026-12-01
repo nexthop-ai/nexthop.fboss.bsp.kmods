@@ -96,5 +96,7 @@ fi
 /usr/lib/udev/rules.d/70-nexthop-spd-temp.rules
 
 %changelog
+* Tue Dec 01 2026 Arif Mohammad <marif@nexthop.ai> - 2026.11.1-1
+- Switch to CalVer versioning and update source RPM packaging
 * Mon Aug 25 2025 Arif Mohammad <marif@nexthop.ai> - 1.0.0-1
 - Initial package release
