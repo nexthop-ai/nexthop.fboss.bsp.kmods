@@ -9,7 +9,7 @@
 Version: 2026.11.1
 Release:        1%{?dist}
 # platform_manager looks up the binary subpackage by its full name, for example
-# nexthop_bsp_kmods-6.11.1-1.fboss.el9.x86_64-1.0.0-1.
+# nexthop_bsp_kmods-6.11.1-1.fboss.el9.x86_64-2026.11.1-1.
 Name:           nexthop_bsp_kmods
 Summary:        Nexthop BSP Kernel Modules
 License:        GPLv2
