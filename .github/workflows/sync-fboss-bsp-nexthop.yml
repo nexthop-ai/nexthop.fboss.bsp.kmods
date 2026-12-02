@@ -43,11 +43,8 @@ jobs:
           if ! git merge --no-ff --no-commit "$src"; then
             git rev-parse -q --verify MERGE_HEAD >/dev/null || { echo "::error::Merge of $src failed"; exit 1; }
           fi
-          git checkout HEAD -- README.md
-          # Extract this workflow file's name
-          workflow_ref=${GITHUB_WORKFLOW_REF#"$GITHUB_REPOSITORY/"}
-          workflow_file=${workflow_ref%@*}
-          git rm -q -f --ignore-unmatch "$workflow_file"
+          # Keep the upstream repo's .github files and README; copy neither from Nexthop's repo.
+          git restore --source=HEAD --staged --worktree -- .github README.md
           unmerged=$(git diff --name-only --diff-filter=U)
           if [ -n "$unmerged" ]; then
             echo "::error::Merge conflicts, sync by hand: $unmerged"
