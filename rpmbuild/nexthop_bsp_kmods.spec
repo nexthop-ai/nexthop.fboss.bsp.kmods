@@ -16,7 +16,7 @@
 Version: 2026.12.2
 Release:        1%{?dist}
 # platform_manager looks up the binary subpackage by its full name, for example
-# nexthop_bsp_kmods-6.11.1-1.fboss.el9.x86_64-2026.11.1-1.
+# nexthop_bsp_kmods-6.11.1-1.fboss.el9.x86_64-2026.12.2-1.
 Name:           nexthop_bsp_kmods
 Summary:        Nexthop BSP Kernel Modules
 License:        GPLv2
@@ -107,7 +107,8 @@ fi
 /usr/lib/udev/rules.d/70-nexthop-spd-temp.rules
 
 %changelog
-* Tue Dec 01 2026 Arif Mohammad <marif@nexthop.ai> - 2026.11.1-1
+* Wed Dec 02 2026 Arif Mohammad <marif@nexthop.ai> - 2026.12.2-1
+- Add support for building with clang
 - Switch to CalVer versioning and update source RPM packaging
 * Mon Aug 25 2025 Arif Mohammad <marif@nexthop.ai> - 1.0.0-1
 - Initial package release
