@@ -175,11 +175,23 @@ static const struct asic_temp_config m4062nhp_fpga0_asic_temp = {
  * Register 0x002c contains one active-low presence bit per PSU
  * (0 = present).
  * ============================================================================ */
-static const u32 m4062nhp_fpga0_psu_masks[] = {
-	BIT(9), /* PSU1 */
-	BIT(13), /* PSU2 */
-	BIT(1), /* PSU3 */
-	BIT(5), /* PSU4 */
+static const struct psu_status_bits m4062nhp_fpga0_psus[] = {
+	{
+		/* PSU1 */
+		.present = BIT(9),
+	},
+	{
+		/* PSU2 */
+		.present = BIT(13),
+	},
+	{
+		/* PSU3 */
+		.present = BIT(1),
+	},
+	{
+		/* PSU4 */
+		.present = BIT(5),
+	},
 };
 
 /*
@@ -197,7 +209,7 @@ static const u8 m4062nhp_fpga0_psu_fw_mux_channels[] = {
 };
 
 static_assert(ARRAY_SIZE(m4062nhp_fpga0_psu_fw_mux_channels) ==
-		      ARRAY_SIZE(m4062nhp_fpga0_psu_masks),
+		      ARRAY_SIZE(m4062nhp_fpga0_psus),
 	      "one mux channel per PSU slot");
 
 static const struct psu_fw_cfg m4062nhp_fpga0_psu_fw = {
@@ -211,9 +223,9 @@ static const struct psu_fw_cfg m4062nhp_fpga0_psu_fw = {
 
 static const struct psu_present_cfg m4062nhp_fpga0_psu = {
 	.present_reg_offset = 0x00,
-	.num_psus = ARRAY_SIZE(m4062nhp_fpga0_psu_masks),
+	.num_psus = ARRAY_SIZE(m4062nhp_fpga0_psus),
 	.active_low = true,
-	.present_masks = m4062nhp_fpga0_psu_masks,
+	.psus = m4062nhp_fpga0_psus,
 	.fw_cfg = &m4062nhp_fpga0_psu_fw,
 };
 

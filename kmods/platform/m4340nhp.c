@@ -288,40 +288,43 @@ static const struct mux_config m4340nhp_mux[] = {
  * PSU presence and input / power-good status
  *
  * PDC Status (the aux device's csrOffset, 0x002C) carries four bits per
- * PSU slot 0-3 — VINOK, PWOK, PRES_L, SMBALERT_L — so VINOK, PWOK and
- * PRES_L sit at bits 4*slot, 4*slot + 1 and 4*slot + 2.
+ * PSU slot 0-3 — VINOK, PWOK, PRES_L, SMBALERT_L — at bits 4*slot to
+ * 4*slot + 3.
  *
  * The chassis labels count the other way: label PSU1 is PDC slot 3 (J4)
  * and label PSU4 is slot 0 (J1). PSU numbering here follows the labels.
  * ============================================================================ */
 
-static const u32 m4340nhp_psu_masks[] = {
-	BIT(14), /* PSU1 */
-	BIT(10), /* PSU2 */
-	BIT(6), /* PSU3 */
-	BIT(2), /* PSU4 */
+static const struct psu_status_bits m4340nhp_psus[] = {
+	{
+		/* PSU1 */
+		.present = BIT(14),
+		.vin_ok = BIT(12),
+		.pwr_ok = BIT(13),
+		.alert_l = BIT(15),
+	},
+	{
+		/* PSU2 */
+		.present = BIT(10),
+		.vin_ok = BIT(8),
+		.pwr_ok = BIT(9),
+		.alert_l = BIT(11),
+	},
+	{
+		/* PSU3 */
+		.present = BIT(6),
+		.vin_ok = BIT(4),
+		.pwr_ok = BIT(5),
+		.alert_l = BIT(7),
+	},
+	{
+		/* PSU4 */
+		.present = BIT(2),
+		.vin_ok = BIT(0),
+		.pwr_ok = BIT(1),
+		.alert_l = BIT(3),
+	},
 };
-
-static const u32 m4340nhp_psu_vin_ok_masks[] = {
-	BIT(12), /* PSU1 */
-	BIT(8), /* PSU2 */
-	BIT(4), /* PSU3 */
-	BIT(0), /* PSU4 */
-};
-
-static const u32 m4340nhp_psu_pwr_ok_masks[] = {
-	BIT(13), /* PSU1 */
-	BIT(9), /* PSU2 */
-	BIT(5), /* PSU3 */
-	BIT(1), /* PSU4 */
-};
-
-static_assert(ARRAY_SIZE(m4340nhp_psu_vin_ok_masks) ==
-		      ARRAY_SIZE(m4340nhp_psu_masks),
-	      "one VINOK bit per PSU slot");
-static_assert(ARRAY_SIZE(m4340nhp_psu_pwr_ok_masks) ==
-		      ARRAY_SIZE(m4340nhp_psu_masks),
-	      "one PWOK bit per PSU slot");
 
 /*
  * PSU firmware version. Each PSU hangs off its own channel of the PDC mux
@@ -340,7 +343,7 @@ static const u8 m4340nhp_psu_fw_mux_channels[] = {
 };
 
 static_assert(ARRAY_SIZE(m4340nhp_psu_fw_mux_channels) ==
-		      ARRAY_SIZE(m4340nhp_psu_masks),
+		      ARRAY_SIZE(m4340nhp_psus),
 	      "one mux channel per PSU slot");
 
 static const struct psu_fw_cfg m4340nhp_psu_fw = {
@@ -354,11 +357,9 @@ static const struct psu_fw_cfg m4340nhp_psu_fw = {
 
 static const struct psu_present_cfg m4340nhp_psu = {
 	.present_reg_offset = 0x00,
-	.num_psus = ARRAY_SIZE(m4340nhp_psu_masks),
+	.num_psus = ARRAY_SIZE(m4340nhp_psus),
 	.active_low = true,
-	.present_masks = m4340nhp_psu_masks,
-	.vin_ok_masks = m4340nhp_psu_vin_ok_masks,
-	.pwr_ok_masks = m4340nhp_psu_pwr_ok_masks,
+	.psus = m4340nhp_psus,
 	.fw_cfg = &m4340nhp_psu_fw,
 };
 

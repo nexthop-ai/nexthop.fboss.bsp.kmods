@@ -6,6 +6,8 @@
 #include <linux/sysfs.h>
 #include <linux/i2c.h>
 #include <linux/io.h>
+#include <linux/jiffies.h>
+#include <linux/mutex.h>
 #include <linux/pci.h>
 #include <linux/hwmon.h>
 #include "nh_fpga_fbiob.h"
@@ -22,12 +24,27 @@
 /* Version is major.minor_primary.minor_secondary, one byte each. */
 #define PSU_FW_VERSION_BYTES 3
 
+#define PMBUS_PAGE_PLUS_WRITE 0x05
+#define PMBUS_STATUS_IOUT 0x7B
+#define PMBUS_STATUS_INPUT 0x7C
+#define PMBUS_STATUS_TEMPERATURE 0x7D
+
+/* Status instance that drives SMBALERT# on CRPS supplies. */
+#define PSU_ALERT_PAGE 1
+#define PSU_ALERT_REARM_INTERVAL HZ
+#define PSU_ALERT_REARM_RETRY (10 * HZ)
+
 struct nh_fpga_psu {
 	struct auxiliary_device *aux_dev;
 	struct device *hwmon_dev;
 	void __iomem *base;
 	struct pci_dev *pdev;
 	const struct psu_present_cfg *cfg;
+	bool has_vin_ok;
+	bool has_pwr_ok;
+	bool has_alert_l;
+	unsigned long *alert_clear_not_before;
+	struct mutex alert_rearm_lock;
 	/* Per-PSU attrs are allocated via devm at probe time, sized to
 	 * cfg->num_psus.
 	 * No static cap array needed.
@@ -47,7 +64,7 @@ static int psu_attr_to_index(const char *name)
 
 static bool nh_fpga_psu_reg_present(struct nh_fpga_psu *p, u32 reg, int idx)
 {
-	bool present = !!(reg & p->cfg->present_masks[idx]);
+	bool present = !!(reg & p->cfg->psus[idx].present);
 
 	return p->cfg->active_low ? !present : present;
 }
@@ -103,10 +120,10 @@ static ssize_t psu_present_show(struct device *dev,
 	return sysfs_emit(buf, "%d\n", nh_fpga_psu_is_present(p, idx) ? 1 : 0);
 }
 
-static ssize_t psu_status_bit_show(struct nh_fpga_psu *p,
-				   struct device_attribute *attr, char *buf,
-				   const u32 *masks)
+static ssize_t psu_vin_ok_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
 {
+	struct nh_fpga_psu *p = dev_get_drvdata(dev);
 	u32 reg;
 	int idx;
 
@@ -115,23 +132,22 @@ static ssize_t psu_status_bit_show(struct nh_fpga_psu *p,
 		return -EINVAL;
 
 	reg = ioread32(p->base + p->cfg->present_reg_offset);
-	return sysfs_emit(buf, "%d\n", (reg & masks[idx]) ? 1 : 0);
-}
-
-static ssize_t psu_vin_ok_show(struct device *dev,
-			       struct device_attribute *attr, char *buf)
-{
-	struct nh_fpga_psu *p = dev_get_drvdata(dev);
-
-	return psu_status_bit_show(p, attr, buf, p->cfg->vin_ok_masks);
+	return sysfs_emit(buf, "%d\n", !!(reg & p->cfg->psus[idx].vin_ok));
 }
 
 static ssize_t psu_pwr_ok_show(struct device *dev,
 			       struct device_attribute *attr, char *buf)
 {
 	struct nh_fpga_psu *p = dev_get_drvdata(dev);
+	u32 reg;
+	int idx;
 
-	return psu_status_bit_show(p, attr, buf, p->cfg->pwr_ok_masks);
+	idx = psu_attr_to_index(attr->attr.name);
+	if (idx < 0 || idx >= p->cfg->num_psus)
+		return -EINVAL;
+
+	reg = ioread32(p->base + p->cfg->present_reg_offset);
+	return sysfs_emit(buf, "%d\n", !!(reg & p->cfg->psus[idx].pwr_ok));
 }
 
 /* One register read, so all three bits come from the same sample. */
@@ -149,8 +165,77 @@ static ssize_t psu_ok_show(struct device *dev, struct device_attribute *attr,
 	reg = ioread32(p->base + p->cfg->present_reg_offset);
 	return sysfs_emit(buf, "%d\n",
 			  nh_fpga_psu_reg_present(p, reg, idx) &&
-				  (reg & p->cfg->vin_ok_masks[idx]) &&
-				  (reg & p->cfg->pwr_ok_masks[idx]));
+				  (reg & p->cfg->psus[idx].vin_ok) &&
+				  (reg & p->cfg->psus[idx].pwr_ok));
+}
+
+/*
+ * The PSU holds SMBALERT# low until its PAGE 1 status bits are cleared, and
+ * rejects the clear while the condition persists. These are the registers the
+ * CRPS default PAGE 1 SMBALERT_MASK lets through. Some PSUs reject
+ * CLEAR_FAULTS through PAGE_PLUS_WRITE, so clear each register instead.
+ */
+static void nh_fpga_psu_rearm_alert(struct nh_fpga_psu *p, int idx)
+{
+	static const u8 status_cmds[] = { PMBUS_STATUS_IOUT, PMBUS_STATUS_INPUT,
+					  PMBUS_STATUS_TEMPERATURE };
+	const struct psu_fw_cfg *fw = p->cfg->fw_cfg;
+	unsigned long delay = PSU_ALERT_REARM_INTERVAL;
+	int i;
+
+	/*
+	 * A transfer can take seconds to time out; don't queue behind one. The
+	 * lock is shared by all PSUs, which sit behind the same master anyway.
+	 */
+	if (!mutex_trylock(&p->alert_rearm_lock))
+		return;
+	if (time_before(jiffies, p->alert_clear_not_before[idx]))
+		goto out;
+
+	for (i = 0; i < ARRAY_SIZE(status_cmds); i++) {
+		u8 buf[] = { PMBUS_PAGE_PLUS_WRITE, 3, PSU_ALERT_PAGE,
+			     status_cmds[i], 0xFF };
+		struct i2c_msg msg = {
+			.addr = fw->device_addr,
+			.len = sizeof(buf),
+			.buf = buf,
+		};
+
+		if (nh_fpga_mux_channel_xfer(p->pdev, fw->logical_master,
+					     fw->mux_channels[idx], &msg,
+					     1) != 1) {
+			/* Don't stall every read on a dead bus. */
+			delay = PSU_ALERT_REARM_RETRY;
+			break;
+		}
+	}
+	p->alert_clear_not_before[idx] = jiffies + delay;
+out:
+	mutex_unlock(&p->alert_rearm_lock);
+}
+
+static ssize_t psu_alert_l_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	struct nh_fpga_psu *p = dev_get_drvdata(dev);
+	bool alert_l;
+	u32 reg;
+	int idx;
+
+	idx = psu_attr_to_index(attr->attr.name);
+	if (idx < 0 || idx >= p->cfg->num_psus)
+		return -EINVAL;
+
+	reg = ioread32(p->base + p->cfg->present_reg_offset);
+	/* Nothing drives the pin in an empty bay. */
+	if (!nh_fpga_psu_reg_present(p, reg, idx))
+		return sysfs_emit(buf, "1\n");
+
+	alert_l = reg & p->cfg->psus[idx].alert_l;
+	if (!alert_l)
+		nh_fpga_psu_rearm_alert(p, idx);
+
+	return sysfs_emit(buf, "%d\n", alert_l);
 }
 
 static ssize_t psu_fw_version_show(struct device *dev,
@@ -194,6 +279,35 @@ static int nh_fpga_psu_check_fw_cfg(struct device *dev,
 		dev_err(dev, "PSU FW config read_len %u out of range\n",
 			fw->read_len);
 		return -EINVAL;
+	}
+
+	return 0;
+}
+
+/* An optional bit is set for every PSU or for none, so PSU1 decides. */
+static int nh_fpga_psu_check_bits(struct device *dev, struct nh_fpga_psu *p)
+{
+	const struct psu_status_bits *b = p->cfg->psus;
+	int i;
+
+	if (!b) {
+		dev_err(dev, "PSU config has no status bits\n");
+		return -EINVAL;
+	}
+
+	p->has_vin_ok = b[0].vin_ok;
+	p->has_pwr_ok = b[0].pwr_ok;
+	p->has_alert_l = b[0].alert_l;
+
+	for (i = 0; i < p->cfg->num_psus; i++) {
+		if (!b[i].present || !b[i].vin_ok != !p->has_vin_ok ||
+		    !b[i].pwr_ok != !p->has_pwr_ok ||
+		    !b[i].alert_l != !p->has_alert_l) {
+			dev_err(dev,
+				"PSU%d status bits missing or unlike PSU1's\n",
+				i + 1);
+			return -EINVAL;
+		}
 	}
 
 	return 0;
@@ -257,10 +371,30 @@ static int nh_fpga_psu_probe(struct auxiliary_device *aux_dev,
 		return -EINVAL;
 	}
 
+	ret = nh_fpga_psu_check_bits(&aux_dev->dev, p);
+	if (ret)
+		return ret;
+
 	if (p->cfg->fw_cfg) {
 		ret = nh_fpga_psu_check_fw_cfg(&aux_dev->dev, p->cfg->fw_cfg);
 		if (ret)
 			return ret;
+	}
+
+	if (p->has_alert_l && !p->cfg->fw_cfg) {
+		dev_err(&aux_dev->dev, "alert_l bits need fw_cfg\n");
+		return -EINVAL;
+	}
+
+	if (p->has_alert_l) {
+		mutex_init(&p->alert_rearm_lock);
+		p->alert_clear_not_before = devm_kcalloc(
+			&aux_dev->dev, p->cfg->num_psus,
+			sizeof(*p->alert_clear_not_before), GFP_KERNEL);
+		if (!p->alert_clear_not_before)
+			return -ENOMEM;
+		for (i = 0; i < p->cfg->num_psus; i++)
+			p->alert_clear_not_before[i] = jiffies;
 	}
 
 	/* Build per-PSU attrs dynamically, no static cap array needed.
@@ -275,10 +409,10 @@ static int nh_fpga_psu_probe(struct auxiliary_device *aux_dev,
 		} psu_attrs[] = {
 			{ "present", psu_present_show, true },
 			{ "fw_version", psu_fw_version_show, !!p->cfg->fw_cfg },
-			{ "vin_ok", psu_vin_ok_show, !!p->cfg->vin_ok_masks },
-			{ "pwr_ok", psu_pwr_ok_show, !!p->cfg->pwr_ok_masks },
-			{ "ok", psu_ok_show,
-			  p->cfg->vin_ok_masks && p->cfg->pwr_ok_masks },
+			{ "vin_ok", psu_vin_ok_show, p->has_vin_ok },
+			{ "pwr_ok", psu_pwr_ok_show, p->has_pwr_ok },
+			{ "ok", psu_ok_show, p->has_vin_ok && p->has_pwr_ok },
+			{ "alert_l", psu_alert_l_show, p->has_alert_l },
 		};
 		struct device_attribute *attrs;
 		struct attribute **attr_ptrs;
@@ -336,8 +470,7 @@ static int nh_fpga_psu_probe(struct auxiliary_device *aux_dev,
 		&aux_dev->dev,
 		"NH FPGA PSU driver registered (%u PSUs, fw version %s, input/power-good status %s)\n",
 		p->cfg->num_psus, p->cfg->fw_cfg ? "enabled" : "disabled",
-		(p->cfg->vin_ok_masks || p->cfg->pwr_ok_masks) ? "enabled" :
-								 "disabled");
+		(p->has_vin_ok || p->has_pwr_ok) ? "enabled" : "disabled");
 	return 0;
 }
 
