@@ -36,18 +36,18 @@ static const struct pci_device_id nh_fpga_pci_ids[] = {
 #include "../nh_fpga_irq.h"
 #include "../nh_fpga_flash_sel.h"
 
-/* Common LED color indices for standard bicolor (red/green) system LEDs */
+/* Common LED color indices for bicolor system LEDs */
 enum nh_led_bicolor {
-	NH_LED_BICOLOR_FAIL = 0, /* Red - failure/fault state */
-	NH_LED_BICOLOR_GOOD = 1, /* Green - good/operational state */
+	NH_LED_BICOLOR_FAIL = 0, /* Amber/red - failure/fault state */
+	NH_LED_BICOLOR_GOOD = 1, /* Blue/green - good/operational state */
 	NH_LED_BICOLOR_NUM_COLORS
 };
 
 /* Shared color names for red/green bicolor LEDs */
-static const char *const nh_led_rg_color_names[NH_LED_BICOLOR_NUM_COLORS] = {
-	[NH_LED_BICOLOR_FAIL] = "red",
-	[NH_LED_BICOLOR_GOOD] = "green",
-};
+extern const char *const nh_led_rg_color_names[NH_LED_BICOLOR_NUM_COLORS];
+
+/* Shared color names for OCP-style amber/blue bicolor LEDs */
+extern const char *const nh_led_ocp_color_names[NH_LED_BICOLOR_NUM_COLORS];
 
 /**
  * struct nh_platform_cfg - All per-SKU data aggregated in one place.

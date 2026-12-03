@@ -18,91 +18,79 @@
  *   bits [19:16] MGMT QSFP LED (same field shape)
  * ============================================================================ */
 
-enum m4062nhp_fpga0_led_color {
-	M4062NHP_LED_COLOR_FAIL = 0,
-	M4062NHP_LED_COLOR_GOOD = 1,
-	M4062NHP_LED_NUM_COLORS
-};
-
-static const char *const
-	m4062nhp_fpga0_led_color_names[M4062NHP_LED_NUM_COLORS] = {
-		[M4062NHP_LED_COLOR_FAIL] = "amber",
-		[M4062NHP_LED_COLOR_GOOD] = "blue",
-	};
-
 static const struct nh_led_core_info
-m4062nhp_fpga0_led_info[NH_LED_TYPE_MAX][M4062NHP_LED_NUM_COLORS] = {
+m4062nhp_fpga0_led_info[NH_LED_TYPE_MAX][NH_LED_BICOLOR_NUM_COLORS] = {
 	[NH_LED_TYPE_PSU] = {
-		[M4062NHP_LED_COLOR_FAIL] = {
+		[NH_LED_BICOLOR_FAIL] = {
 			.name = "psu_led",
 			.color_offset = 0,
 			.color_field_width = 1,
 			.blink_bit = 2,
-			.colors = {M4062NHP_LED_COLOR_FAIL},
+			.colors = {NH_LED_BICOLOR_FAIL},
 		},
-		[M4062NHP_LED_COLOR_GOOD] = {
+		[NH_LED_BICOLOR_GOOD] = {
 			.name = "psu_led",
 			.color_offset = 1,
 			.color_field_width = 1,
 			.blink_bit = 2,
-			.colors = {M4062NHP_LED_COLOR_GOOD},
+			.colors = {NH_LED_BICOLOR_GOOD},
 		},
 	},
 	[NH_LED_TYPE_FAN] = {
-		[M4062NHP_LED_COLOR_FAIL] = {
+		[NH_LED_BICOLOR_FAIL] = {
 			.name = "fan_led",
 			.color_offset = 4,
 			.color_field_width = 1,
 			.blink_bit = 6,
-			.colors = {M4062NHP_LED_COLOR_FAIL},
+			.colors = {NH_LED_BICOLOR_FAIL},
 		},
-		[M4062NHP_LED_COLOR_GOOD] = {
+		[NH_LED_BICOLOR_GOOD] = {
 			.name = "fan_led",
 			.color_offset = 5,
 			.color_field_width = 1,
 			.blink_bit = 6,
-			.colors = {M4062NHP_LED_COLOR_GOOD},
+			.colors = {NH_LED_BICOLOR_GOOD},
 		},
 	},
 	[NH_LED_TYPE_SYS] = {
-		[M4062NHP_LED_COLOR_FAIL] = {
+		[NH_LED_BICOLOR_FAIL] = {
 			.name = "sys_led",
 			.color_offset = 8,
 			.color_field_width = 1,
 			.blink_bit = 10,
-			.colors = {M4062NHP_LED_COLOR_FAIL},
+			.colors = {NH_LED_BICOLOR_FAIL},
 		},
-		[M4062NHP_LED_COLOR_GOOD] = {
+		[NH_LED_BICOLOR_GOOD] = {
 			.name = "sys_led",
 			.color_offset = 9,
 			.color_field_width = 1,
 			.blink_bit = 10,
-			.colors = {M4062NHP_LED_COLOR_GOOD},
+			.colors = {NH_LED_BICOLOR_GOOD},
 		},
 	},
 	[NH_LED_TYPE_MGMT_QSFP] = {
 		/* Both colors share one name so XcvrLib sees one bicolor LED
 		 * (port129_led1:{blue,amber}:status). */
-		[M4062NHP_LED_COLOR_FAIL] = {
+		[NH_LED_BICOLOR_FAIL] = {
 			.name = "port129_led1",
 			.color_offset = 16,
 			.color_field_width = 1,
 			.blink_bit = 18,
-			.colors = {M4062NHP_LED_COLOR_FAIL},
+			.colors = {NH_LED_BICOLOR_FAIL},
 		},
-		[M4062NHP_LED_COLOR_GOOD] = {
+		[NH_LED_BICOLOR_GOOD] = {
 			.name = "port129_led1",
 			.color_offset = 17,
 			.color_field_width = 1,
 			.blink_bit = 18,
-			.colors = {M4062NHP_LED_COLOR_GOOD},
+			.colors = {NH_LED_BICOLOR_GOOD},
 		},
 	},
 };
 
 static const struct nh_led_core_config m4062nhp_fpga0_led_config = {
 	.led_info = (const struct nh_led_core_info *)m4062nhp_fpga0_led_info,
-	.color_names = m4062nhp_fpga0_led_color_names,
+	.color_names = nh_led_ocp_color_names,
 	.num_colors_per_led = 1,
 	.num_leds = 2,
 	.control_offset = 0x009c,

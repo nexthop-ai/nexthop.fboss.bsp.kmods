@@ -4,6 +4,16 @@
 #include <linux/kernel.h>
 #include "nh_platform.h"
 
+const char *const nh_led_rg_color_names[NH_LED_BICOLOR_NUM_COLORS] = {
+	[NH_LED_BICOLOR_FAIL] = "red",
+	[NH_LED_BICOLOR_GOOD] = "green",
+};
+
+const char *const nh_led_ocp_color_names[NH_LED_BICOLOR_NUM_COLORS] = {
+	[NH_LED_BICOLOR_FAIL] = "amber",
+	[NH_LED_BICOLOR_GOOD] = "blue",
+};
+
 extern const struct nh_platform_cfg nh_platform_cf2;
 extern const struct nh_platform_cfg nh_platform_m4061nhp;
 extern const struct nh_platform_cfg nh_platform_m4062nhp_fpga0;
