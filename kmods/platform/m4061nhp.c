@@ -19,11 +19,6 @@
  * ============================================================================
  */
 
-static const char *const m4061nhp_led_color_names[NH_LED_BICOLOR_NUM_COLORS] = {
-	[NH_LED_BICOLOR_FAIL] = "amber",
-	[NH_LED_BICOLOR_GOOD] = "blue",
-};
-
 static const struct nh_led_core_info m4061nhp_led_info[NH_LED_TYPE_MAX][NH_LED_BICOLOR_NUM_COLORS] = {
 	[NH_LED_TYPE_PSU] = {
 		[NH_LED_BICOLOR_FAIL] = {
@@ -77,7 +72,7 @@ static const struct nh_led_core_info m4061nhp_led_info[NH_LED_TYPE_MAX][NH_LED_B
 
 static const struct nh_led_core_config m4061nhp_led_config = {
 	.led_info = (const struct nh_led_core_info *)m4061nhp_led_info,
-	.color_names = m4061nhp_led_color_names,
+	.color_names = nh_led_ocp_color_names,
 	.num_colors_per_led = 1,
 	.num_leds = 2,
 	.control_offset = 0x9c,
