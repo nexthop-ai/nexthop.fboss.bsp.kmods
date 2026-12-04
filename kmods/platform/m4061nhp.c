@@ -292,11 +292,43 @@ static const struct asic_temp_config m4061nhp_asic_temp = {
  * ============================================================================
  */
 
+<<<<<<< HEAD
 static const u32 m4061nhp_psu_masks[] = {
 	BIT(2), /* PSU1 */
 	BIT(6), /* PSU2 */
 	BIT(10), /* PSU3 */
 	BIT(14), /* PSU4 */
+=======
+static const struct psu_status_bits m4061nhp_psus[] = {
+	{
+		/* PSU1 */
+		.present = BIT(2),
+		.vin_ok = BIT(0),
+		.pwr_ok = BIT(1),
+		.alert_l = BIT(3),
+	},
+	{
+		/* PSU2 */
+		.present = BIT(6),
+		.vin_ok = BIT(4),
+		.pwr_ok = BIT(5),
+		.alert_l = BIT(7),
+	},
+	{
+		/* PSU3 */
+		.present = BIT(10),
+		.vin_ok = BIT(8),
+		.pwr_ok = BIT(9),
+		.alert_l = BIT(11),
+	},
+	{
+		/* PSU4 */
+		.present = BIT(14),
+		.vin_ok = BIT(12),
+		.pwr_ok = BIT(13),
+		.alert_l = BIT(15),
+	},
+>>>>>>> f543e53 (NOS-22389: [m4061nhp] Publish PSU SMBALERT from nh_fpga_psu (#187))
 };
 
 /*
