@@ -13,3 +13,6 @@ b7e6df2f52ed and 840d8acc8792 (SMBus block-read fixes) and the RX FIFO fix
 posted to linux-i2c ("i2c: xiic: don't fail a read whose data is already in
 the RX FIFO"). The header of the file lists exactly what is applied. Mirror
 any new FBOSS kernel xiic patch here.
+
+bp4f_i2c_xiic.c is not built while the FPGA I2C masters use the polled
+driver (see kmods/Makefile).

@@ -340,6 +340,7 @@ static const struct psu_present_cfg m4061nhp_psu = {
  * ============================================================================
  */
 
+#ifdef NH_USE_INTERRUPTS
 /*
  * Interrupt topology (interrupt-driven i2c-xiic): the first three of the
  * FPGA's six MSI vectors. Vector 0 covers the 5 onboard masters (IER bits
@@ -376,6 +377,7 @@ static const struct nh_fpga_irq_cfg m4061nhp_irq_cfg = {
 	.ref_clk_hz = 25000000,
 	.min_fpga_version = 0x0401,
 };
+#endif
 
 const struct nh_platform_cfg nh_platform_m4061nhp = {
 	.device_id = NH_FPGA_DEVICE_M4061NHP,
@@ -390,5 +392,7 @@ const struct nh_platform_cfg nh_platform_m4061nhp = {
 	.mux_count = ARRAY_SIZE(m4061nhp_mux),
 	.asic_temp_cfg = &m4061nhp_asic_temp,
 	.psu_present_cfg = &m4061nhp_psu,
+#ifdef NH_USE_INTERRUPTS
 	.irq_cfg = &m4061nhp_irq_cfg,
+#endif
 };

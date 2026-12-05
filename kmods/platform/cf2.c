@@ -8,6 +8,7 @@ static const struct mux_config cf2_mux[] = {
 	{ 0, 5, 0x0018, "MUX control" },
 };
 
+#ifdef NH_USE_INTERRUPTS
 /* Interrupt topology: 1 MSI vector, 11 masters */
 static const struct nh_fpga_msi_domain_cfg cf2_msi_domains[] = {
 	{ .chip_name = "cf2-msi-0",
@@ -26,6 +27,7 @@ static const struct nh_fpga_irq_cfg cf2_irq_cfg = {
 	.ref_clk_hz = 25000000,
 	.min_fpga_version = 0x01,
 };
+#endif
 
 static const struct nh_flash_sel_layout cf2_flash_sel_layouts[] = {
 	/* 24-bit chain, dual-FPGA switch card: 0 = FPGA0 flash, 1 = FPGA1 */
@@ -55,7 +57,9 @@ const struct nh_platform_cfg nh_platform_cf2 = {
 	.name = "CF2",
 	.mux_cfg = cf2_mux,
 	.mux_count = ARRAY_SIZE(cf2_mux),
+#ifdef NH_USE_INTERRUPTS
 	.irq_cfg = &cf2_irq_cfg,
+#endif
 	.flash_sel_cfg = &cf2_flash_sel_cfg,
 	/* led, fan, port_led, xcvr: NULL/0 — not present on this platform */
 };

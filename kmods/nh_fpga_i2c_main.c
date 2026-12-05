@@ -2,36 +2,23 @@
 // Copyright (c) 2025 Nexthop Systems Inc.
 
 #include <linux/module.h>
-#include <linux/atomic.h>
 #include <linux/auxiliary_bus.h>
 #include <linux/device.h>
 #include <linux/i2c.h>
 #include <linux/kernel.h>
 #include <linux/pci.h>
 #include <linux/slab.h>
+#include <linux/stdarg.h>
 #include <linux/string.h>
-#include <linux/clk-provider.h>
-#include <linux/clkdev.h>
-#include <linux/platform_device.h>
-#include <linux/notifier.h>
-#include <linux/property.h>
-#include <linux/sysfs.h>
 
 #include "nh_fpga_fbiob.h"
 #include "nh_fpga_i2c.h"
 #include "nh_fpga_i2c_mux.h"
-#include "nh_fpga_irq.h"
 #include "nh_fpga_i2c_masters.h"
 #include "platform/nh_platform.h"
 
 #define DRIVER_NAME "nh_fpga_i2c"
 #define DRIVER_VERSION "1.0"
-
-/* Platform-device name of the controller driver; DRIVER_NAME in bp4f_i2c_xiic.c. */
-#define BP4F_XIIC_PDEV_NAME "bp4f-xiic-i2c"
-
-/* Monotonic id for the global bp4f-xiic-i2c platform-device namespace. */
-static atomic_t nh_fpga_xiic_pdev_id = ATOMIC_INIT(0);
 
 /*
  * I2C master controllers occupy a contiguous block of the FPGA CSR space,
@@ -123,14 +110,146 @@ static int configure_mux_support(struct nh_fpga_i2c *i2c,
 	return 0;
 }
 
+static void nh_fpga_i2c_log(struct fpga_axi_iic *axi_iic, int level,
+			    const char *fmt, ...)
+{
+	struct nh_fpga_i2c *i2c =
+		container_of(axi_iic, struct nh_fpga_i2c, axi_iic);
+	va_list args;
+	char buf[256];
+
+	va_start(args, fmt);
+	vsnprintf(buf, sizeof(buf), fmt, args);
+	va_end(args);
+
+	switch (level) {
+	case AXI_IIC_LOG_ERR:
+		dev_err(&i2c->aux_dev->dev, "%s", buf);
+		break;
+	case AXI_IIC_LOG_WARN:
+		dev_warn(&i2c->aux_dev->dev, "%s", buf);
+		break;
+	case AXI_IIC_LOG_INFO:
+		dev_info(&i2c->aux_dev->dev, "%s", buf);
+		break;
+	case AXI_IIC_LOG_DBG:
+	default:
+		dev_dbg(&i2c->aux_dev->dev, "%s", buf);
+		break;
+	}
+}
+
+static int fpga_axi_iic_access(struct i2c_adapter *adap, struct i2c_msg *msgs,
+			       int num)
+{
+	struct nh_fpga_i2c *i2c = i2c_get_adapdata(adap);
+	int ret, i;
+
+	/* Dynamic mode needs the read length before the transfer starts. */
+	for (i = 0; i < num; i++)
+		if (msgs[i].flags & I2C_M_RECV_LEN)
+			return -EOPNOTSUPP;
+
+	dev_dbg(&adap->dev,
+		"I2C transfer: %d messages, first addr=0x%02x, len=%d, flags=0x%x\n",
+		num, msgs[0].addr, msgs[0].len, msgs[0].flags);
+
+	ret = fpga_axi_iic_xfer(&i2c->axi_iic, msgs, num);
+
+	dev_dbg(&adap->dev, "I2C transfer result: %d\n", ret);
+	return ret;
+}
+
+/* SMBus block read as two transfers: read the length byte, then re-read
+ * length + data (+ PEC). Everything else falls back to emulation. */
+static s32 fpga_axi_iic_smbus_xfer(struct i2c_adapter *adap, u16 addr,
+				   unsigned short flags, char read_write,
+				   u8 command, int size,
+				   union i2c_smbus_data *data)
+{
+	bool want_pec = flags & I2C_CLIENT_PEC;
+	u8 rxbuf[I2C_SMBUS_BLOCK_MAX + 2];
+	struct i2c_msg msgs[2] = {
+		{ .addr = addr, .len = 1, .buf = &command },
+		{ .addr = addr, .flags = I2C_M_RD, .len = 1, .buf = rxbuf },
+	};
+	u8 rxlen;
+	int ret;
+
+	if (size != I2C_SMBUS_BLOCK_DATA || read_write != I2C_SMBUS_READ)
+		return -EOPNOTSUPP;
+
+	ret = fpga_axi_iic_access(adap, msgs, 2);
+	if (ret < 0)
+		return ret;
+	rxlen = rxbuf[0];
+	if (rxlen == 0 || rxlen > I2C_SMBUS_BLOCK_MAX)
+		return -EPROTO;
+
+	msgs[1].len = rxlen + 1 + (want_pec ? 1 : 0);
+	ret = fpga_axi_iic_access(adap, msgs, 2);
+	if (ret < 0)
+		return ret;
+	if (rxbuf[0] != rxlen)
+		return -EBADMSG;
+
+	if (want_pec) {
+		u8 hdr[] = { addr << 1, command, (addr << 1) | 1 };
+		u8 crc = i2c_smbus_pec(0, hdr, sizeof(hdr));
+
+		if (i2c_smbus_pec(crc, rxbuf, rxlen + 1) != rxbuf[rxlen + 1])
+			return -EBADMSG;
+	}
+
+	data->block[0] = rxlen;
+	memcpy(&data->block[1], &rxbuf[1], rxlen);
+	return 0;
+}
+
+static u32 nh_fpga_i2c_func(struct i2c_adapter *adap)
+{
+	return fpga_axi_iic_func(adap) | I2C_FUNC_SMBUS_READ_BLOCK_DATA;
+}
+
+static const struct i2c_algorithm axi_iic_algorithm = {
+	.master_xfer = fpga_axi_iic_access,
+	.smbus_xfer = fpga_axi_iic_smbus_xfer,
+	.functionality = nh_fpga_i2c_func,
+};
+
+/* The AXI IIC dynamic mode read byte count is an 8 bit field; larger
+ * reads truncate modulo 256 and bit 8 collides with the START flag. */
+static const struct i2c_adapter_quirks axi_iic_quirks = {
+	.max_read_len = 255,
+};
+
+/* Instantiate the fpga-mux client at 0x71, a register-mapped pseudo-address. */
+static int nh_fpga_i2c_add_mux(struct nh_fpga_i2c *i2c)
+{
+	struct i2c_board_info info = {
+		I2C_BOARD_INFO("fpga-mux", 0x71),
+		.platform_data = &i2c->mux_pdata,
+	};
+	struct i2c_client *client;
+
+	client = i2c_new_client_device(&i2c->adapter, &info);
+	if (IS_ERR(client))
+		return PTR_ERR(client);
+
+	i2c->mux_client = client;
+
+	dev_info(&i2c->aux_dev->dev,
+		 "Created FPGA mux device at 0x%02x with %d channels\n",
+		 info.addr, i2c->num_mux_channels);
+	return 0;
+}
+
 int nh_fpga_i2c_probe(struct auxiliary_device *aux_dev,
 		      const struct auxiliary_device_id *id)
 {
 	struct nh_fpga_aux_dev *fpga_aux_dev;
 	struct nh_fpga_i2c *i2c;
-	struct clk_hw *clk_hw;
-	resource_size_t mem_start, mem_size;
-	int ret, master_id, pdev_id, virq;
+	int ret, master_id;
 
 	fpga_aux_dev = container_of(aux_dev, struct nh_fpga_aux_dev, aux_dev);
 
@@ -139,7 +258,6 @@ int nh_fpga_i2c_probe(struct auxiliary_device *aux_dev,
 		return -ENOMEM;
 
 	i2c->aux_dev = aux_dev;
-	i2c->master_bus_num = -1;
 	master_id = fpga_aux_dev->dev_info.id.id;
 
 	dev_info(&aux_dev->dev,
@@ -147,7 +265,6 @@ int nh_fpga_i2c_probe(struct auxiliary_device *aux_dev,
 		 master_id, fpga_aux_dev->dev_info.csr_offset,
 		 fpga_aux_dev->csr_base);
 
-	/* Resolve mux topology before the bus notifier fires (during pdev add). */
 	ret = configure_mux_support(i2c, fpga_aux_dev, aux_dev, master_id);
 	if (ret) {
 		dev_err(&aux_dev->dev, "Failed to configure mux support: %d\n",
@@ -155,103 +272,54 @@ int nh_fpga_i2c_probe(struct auxiliary_device *aux_dev,
 		return ret;
 	}
 
-	/* Resolve IRQ + ref-clk for this controller from the parent. */
-	ret = nh_fpga_resolve_master_irq_clk(fpga_aux_dev->parent,
-					     fpga_aux_dev->dev_info.csr_offset,
-					     &virq, &clk_hw);
+	i2c->axi_iic.base = fpga_aux_dev->csr_base;
+	i2c->axi_iic.log_func = nh_fpga_i2c_log;
+	i2c->axi_iic.log_data = i2c;
+
+	ret = fpga_axi_iic_init(&i2c->axi_iic);
 	if (ret) {
 		dev_err(&aux_dev->dev,
-			"Failed to resolve IRQ and clock for Master %d: %d\n",
-			master_id, ret);
+			"Failed to initialize I2C controller: %d\n", ret);
 		return ret;
 	}
 
-	/* Unique bp4f-xiic-i2c pdev id from a plain counter: master_id collides
-	 * across FPGAs, and a csr-offset-derived index aliases the M4062 ext
-	 * masters onto existing ids (-EEXIST). */
-	pdev_id = atomic_inc_return(&nh_fpga_xiic_pdev_id);
+	i2c->adapter.owner = THIS_MODULE;
+	i2c->adapter.algo = &axi_iic_algorithm;
+	i2c->adapter.quirks = &axi_iic_quirks;
+	i2c->adapter.dev.parent = &aux_dev->dev;
+	i2c->adapter.dev.of_node = aux_dev->dev.of_node;
+	snprintf(i2c->adapter.name, sizeof(i2c->adapter.name),
+		 "FPGA %s I2C Adapter #%d",
+		 pci_name(fpga_aux_dev->parent->pdev), master_id);
+	i2c_set_adapdata(&i2c->adapter, i2c);
 
-	/* clkdev alias on the child pdev name so bp4f_i2c_xiic's clk_get finds it. */
-	i2c->cl = clkdev_hw_create(clk_hw, NULL, BP4F_XIIC_PDEV_NAME ".%d",
-				   pdev_id);
-	if (!i2c->cl) {
-		dev_err(&aux_dev->dev,
-			"Failed to create clk_lookup for Master %d\n",
-			master_id);
-		return -ENOMEM;
-	}
-
-	/* Build MEM + IRQ resources for the child controller. */
-	mem_start = pci_resource_start(fpga_aux_dev->parent->pdev, 0) +
-		    fpga_aux_dev->dev_info.csr_offset;
-	mem_size = fpga_aux_dev->parent->irq_cfg->i2c_csr_channel_size;
-
-	struct resource res[] = {
-		DEFINE_RES_MEM(mem_start, mem_size),
-		DEFINE_RES_IRQ(virq),
-	};
-
-	/* alloc+add split so drvdata is set before the probe/notifier runs. */
-	i2c->pdev = platform_device_alloc(BP4F_XIIC_PDEV_NAME, pdev_id);
-	if (!i2c->pdev) {
-		dev_err(&aux_dev->dev, "Failed to alloc %s.%d\n",
-			BP4F_XIIC_PDEV_NAME, pdev_id);
-		ret = -ENOMEM;
-		goto err_drop_clk;
-	}
-	i2c->pdev->dev.parent = &aux_dev->dev;
-
-	ret = platform_device_add_resources(i2c->pdev, res, ARRAY_SIZE(res));
+	ret = devm_i2c_add_adapter(&aux_dev->dev, &i2c->adapter);
 	if (ret) {
-		dev_err(&aux_dev->dev, "Failed to add resources to %s.%d: %d\n",
-			BP4F_XIIC_PDEV_NAME, pdev_id, ret);
-		goto err_put_pdev;
+		dev_err(&aux_dev->dev, "Failed to add I2C adapter: %d\n", ret);
+		return ret;
 	}
 
-	/* clock-frequency for bp4f_i2c_xiic via software node (it defaults to 100kHz). */
-	if (fpga_aux_dev->dev_info.i2c_data.bus_freq_hz) {
-		struct property_entry props[] = {
-			PROPERTY_ENTRY_U32(
-				"clock-frequency",
-				fpga_aux_dev->dev_info.i2c_data.bus_freq_hz),
-			{}
-		};
-
-		ret = device_create_managed_software_node(&i2c->pdev->dev,
-							  props, NULL);
+	if (i2c->num_mux_channels > 0) {
+		ret = nh_fpga_i2c_add_mux(i2c);
 		if (ret) {
 			dev_err(&aux_dev->dev,
-				"Failed to attach clock-frequency property: %d\n",
-				ret);
-			goto err_put_pdev;
+				"Failed to create mux devices: %d\n", ret);
+			return ret;
 		}
+		dev_info(&aux_dev->dev,
+			 "Created I2C adapter with %d mux channels\n",
+			 i2c->num_mux_channels);
+	} else {
+		dev_info(&aux_dev->dev,
+			 "Created I2C adapter without mux support\n");
 	}
 
 	auxiliary_set_drvdata(aux_dev, i2c);
 
-	ret = platform_device_add(i2c->pdev);
-	if (ret) {
-		dev_err(&aux_dev->dev, "Failed to add %s.%d: %d\n",
-			BP4F_XIIC_PDEV_NAME, pdev_id, ret);
-		auxiliary_set_drvdata(aux_dev, NULL);
-		goto err_put_pdev;
-	}
-
-	dev_info(
-		&aux_dev->dev,
-		"Registered %s.%d for master %d (mem=0x%llx+0x%llx, virq=%d)\n",
-		BP4F_XIIC_PDEV_NAME, pdev_id, master_id, (u64)mem_start,
-		(u64)mem_size, virq);
+	dev_info(&aux_dev->dev, "FPGA I2C controller registered as %s\n",
+		 i2c->adapter.name);
 
 	return 0;
-
-err_put_pdev:
-	platform_device_put(i2c->pdev);
-	i2c->pdev = NULL;
-err_drop_clk:
-	clkdev_drop(i2c->cl);
-	i2c->cl = NULL;
-	return ret;
 }
 
 void nh_fpga_i2c_remove(struct auxiliary_device *aux_dev)
@@ -263,36 +331,11 @@ void nh_fpga_i2c_remove(struct auxiliary_device *aux_dev)
 		return;
 	}
 
-	/* Drop the compat symlinks before their targets disappear. */
-	for (int i = 0; i < i2c->num_mux_channels; i++) {
-		char name[16];
-
-		snprintf(name, sizeof(name), "channel-%d", i);
-		sysfs_remove_link(&aux_dev->dev.kobj, name);
-	}
-	if (i2c->master_bus_num >= 0) {
-		char name[16];
-
-		snprintf(name, sizeof(name), "i2c-%d", i2c->master_bus_num);
-		sysfs_remove_link(&aux_dev->dev.kobj, name);
-		i2c->master_bus_num = -1;
-	}
-
-	/* Remove the mux client before the xiic pdev: its reference on the master
-	 * adapter would otherwise wedge i2c_del_adapter() and hang rmmod. */
+	/* devm removes the adapter after this returns; drop its mux client first. */
 	if (i2c->mux_client) {
+		dev_info(&aux_dev->dev, "Removing mux client device\n");
 		i2c_unregister_device(i2c->mux_client);
 		i2c->mux_client = NULL;
-	}
-
-	if (i2c->pdev) {
-		platform_device_unregister(i2c->pdev);
-		i2c->pdev = NULL;
-	}
-
-	if (i2c->cl) {
-		clkdev_drop(i2c->cl);
-		i2c->cl = NULL;
 	}
 
 	auxiliary_set_drvdata(aux_dev, NULL);
@@ -318,206 +361,15 @@ static struct auxiliary_driver nh_fpga_i2c_aux_driver = {
 	.id_table = nh_fpga_i2c_aux_id_table,
 };
 
-/* Walk up the device tree looking for a device bound to our aux driver.
- * Returns the matching device, or NULL if none found within max_depth hops. */
-static struct device *nh_fpga_i2c_find_owning_aux(struct device *dev,
-						  int max_depth)
-{
-	for (int i = 0; i < max_depth && dev; i++) {
-		if (dev->driver == &nh_fpga_i2c_aux_driver.driver)
-			return dev;
-		dev = dev->parent;
-	}
-	return NULL;
-}
-
-/* Create i2c-N / channel-N compatibility symlinks under the aux device kobj
- * so PlatformManager can discover the buses at the expected location */
-static void nh_fpga_i2c_add_compat_link(struct device *aux_kdev,
-					struct i2c_adapter *adap,
-					const char *link_name)
-{
-	int ret =
-		sysfs_create_link(&aux_kdev->kobj, &adap->dev.kobj, link_name);
-	if (ret && ret != -EEXIST)
-		dev_warn(aux_kdev, "Failed to create %s symlink: %d\n",
-			 link_name, ret);
-}
-
-/* Channel index of a mux channel adapter: nh_fpga_mux renames it to
- * "<master> Channel #K"; before that it is the i2c-mux core's
- * "i2c-M-mux (chan_id K)". */
-static int nh_fpga_i2c_chan_id(const struct i2c_adapter *adap)
-{
-	const char *p = strstr(adap->name, " Channel #");
-	int chan_id;
-
-	if (p && sscanf(p, " Channel #%d", &chan_id) == 1)
-		return chan_id;
-	if (sscanf(adap->name, "i2c-%*d-mux (chan_id %d)", &chan_id) == 1)
-		return chan_id;
-	return -1;
-}
-
-/*
- * Something under one of our controllers is going away without
- * nh_fpga_i2c_remove() (e.g. bp4f_i2c_xiic unbound or unloaded first): drop
- * the state that points at it, so a later remove does not unregister a freed
- * mux client and a rebind recreates the mux and the compat links.
- */
-static int nh_fpga_i2c_bus_del(struct device *dev)
-{
-	struct i2c_client *client = i2c_verify_client(dev);
-	struct i2c_adapter *adap = i2c_verify_adapter(dev);
-	struct device *aux_kdev;
-	struct nh_fpga_i2c *i2c;
-	char link_name[16];
-	int chan_id;
-
-	/* fpga-mux client: client -> master adapter -> xiic pdev -> aux dev */
-	if (client) {
-		aux_kdev = nh_fpga_i2c_find_owning_aux(dev->parent, 3);
-		i2c = aux_kdev ? dev_get_drvdata(aux_kdev) : NULL;
-		if (!i2c || i2c->mux_client != client)
-			return NOTIFY_DONE;
-		i2c->mux_client = NULL;
-		return NOTIFY_OK;
-	}
-
-	if (!adap || !dev->parent)
-		return NOTIFY_DONE;
-
-	/* Master adapter */
-	aux_kdev = nh_fpga_i2c_find_owning_aux(dev->parent->parent, 1);
-	if (aux_kdev) {
-		i2c = dev_get_drvdata(aux_kdev);
-		if (!i2c || i2c->pdev != to_platform_device(dev->parent) ||
-		    i2c->master_bus_num != adap->nr)
-			return NOTIFY_DONE;
-		snprintf(link_name, sizeof(link_name), "i2c-%d", adap->nr);
-		sysfs_remove_link(&aux_kdev->kobj, link_name);
-		i2c->master_bus_num = -1;
-		return NOTIFY_OK;
-	}
-
-	/* Mux channel adapter */
-	aux_kdev = nh_fpga_i2c_find_owning_aux(dev->parent, 4);
-	if (!aux_kdev || !dev_get_drvdata(aux_kdev))
-		return NOTIFY_DONE;
-	chan_id = nh_fpga_i2c_chan_id(adap);
-	if (chan_id < 0)
-		return NOTIFY_DONE;
-	snprintf(link_name, sizeof(link_name), "channel-%d", chan_id);
-	sysfs_remove_link(&aux_kdev->kobj, link_name);
-	return NOTIFY_OK;
-}
-
-/* i2c_bus_type notifier: renames our xiic master adapters, creates the compat
- * symlinks, and instantiates the fpga-mux client. Handles both the master
- * adapter and the mux channel adapters. */
-static int nh_fpga_i2c_bus_notify(struct notifier_block *nb,
-				  unsigned long action, void *data)
-{
-	struct device *dev = data;
-	struct i2c_adapter *adap;
-	struct device *aux_kdev;
-	struct auxiliary_device *aux_dev;
-	struct nh_fpga_aux_dev *fpga_aux_dev;
-	struct nh_fpga_i2c *i2c;
-	char link_name[16];
-
-	if (action == BUS_NOTIFY_DEL_DEVICE)
-		return nh_fpga_i2c_bus_del(dev);
-	if (action != BUS_NOTIFY_ADD_DEVICE)
-		return NOTIFY_DONE;
-
-	adap = i2c_verify_adapter(dev);
-	if (!adap || !dev->parent)
-		return NOTIFY_DONE;
-
-	/* Case 1: master adapter (parent bp4f-xiic-i2c pdev, grandparent aux dev). */
-	aux_kdev = nh_fpga_i2c_find_owning_aux(dev->parent->parent, 1);
-	if (aux_kdev) {
-		aux_dev = container_of(aux_kdev, struct auxiliary_device, dev);
-		fpga_aux_dev =
-			container_of(aux_dev, struct nh_fpga_aux_dev, aux_dev);
-		i2c = auxiliary_get_drvdata(aux_dev);
-
-		if (!i2c || i2c->pdev != to_platform_device(dev->parent))
-			return NOTIFY_DONE;
-
-		snprintf(adap->name, sizeof(adap->name),
-			 "FPGA %s I2C Adapter #%d",
-			 pci_name(fpga_aux_dev->parent->pdev),
-			 fpga_aux_dev->dev_info.id.id);
-
-		snprintf(link_name, sizeof(link_name), "i2c-%d", adap->nr);
-		nh_fpga_i2c_add_compat_link(aux_kdev, adap, link_name);
-		i2c->master_bus_num = adap->nr;
-
-		/* Instantiate the fpga-mux client at 0x71 (a register-mapped
-		 * pseudo-address) when this master has a mux. */
-		if (i2c->num_mux_channels > 0 && !i2c->mux_client) {
-			struct i2c_board_info info = {
-				I2C_BOARD_INFO("fpga-mux", 0x71),
-				.platform_data = &i2c->mux_pdata,
-			};
-
-			i2c->mux_client = i2c_new_client_device(adap, &info);
-			if (IS_ERR(i2c->mux_client)) {
-				dev_warn(
-					&aux_dev->dev,
-					"Failed to instantiate FPGA mux: %ld\n",
-					PTR_ERR(i2c->mux_client));
-				i2c->mux_client = NULL;
-			}
-		}
-
-		return NOTIFY_OK;
-	}
-
-	/* Case 2: mux channel adapter (walk up to our aux device). */
-	aux_kdev = nh_fpga_i2c_find_owning_aux(dev->parent, 4);
-	if (aux_kdev) {
-		int chan_id;
-
-		aux_dev = container_of(aux_kdev, struct auxiliary_device, dev);
-		i2c = auxiliary_get_drvdata(aux_dev);
-		if (!i2c)
-			return NOTIFY_DONE;
-
-		chan_id = nh_fpga_i2c_chan_id(adap);
-		if (chan_id < 0)
-			return NOTIFY_DONE;
-
-		snprintf(link_name, sizeof(link_name), "channel-%d", chan_id);
-		nh_fpga_i2c_add_compat_link(aux_kdev, adap, link_name);
-		return NOTIFY_OK;
-	}
-
-	return NOTIFY_DONE;
-}
-
-static struct notifier_block nh_fpga_i2c_nb = {
-	.notifier_call = nh_fpga_i2c_bus_notify,
-};
-
 static int __init nh_fpga_i2c_init_module(void)
 {
 	int ret;
 
 	pr_info("NH FPGA I2C driver v%s loading\n", DRIVER_VERSION);
 
-	ret = bus_register_notifier(&i2c_bus_type, &nh_fpga_i2c_nb);
-	if (ret) {
-		pr_err("Failed to register i2c bus notifier: %d\n", ret);
-		return ret;
-	}
-
 	ret = auxiliary_driver_register(&nh_fpga_i2c_aux_driver);
 	if (ret) {
 		pr_err("Failed to register auxiliary driver: %d\n", ret);
-		bus_unregister_notifier(&i2c_bus_type, &nh_fpga_i2c_nb);
 		return ret;
 	}
 
@@ -529,7 +381,6 @@ static void __exit nh_fpga_i2c_exit_module(void)
 {
 	pr_info("NH FPGA I2C driver unloading\n");
 	auxiliary_driver_unregister(&nh_fpga_i2c_aux_driver);
-	bus_unregister_notifier(&i2c_bus_type, &nh_fpga_i2c_nb);
 	pr_info("NH FPGA I2C driver unloaded\n");
 }
 
@@ -540,4 +391,4 @@ MODULE_LICENSE("GPL v2");
 MODULE_AUTHOR("Arif Mohammad <marif@nexthop.ai>");
 MODULE_DESCRIPTION("Nexthop FPGA I2C Controller Driver");
 MODULE_VERSION(DRIVER_VERSION);
-MODULE_SOFTDEP("pre: bp4f_i2c_xiic nh_fpga_mux");
+MODULE_SOFTDEP("pre: nh_fpga_mux");

@@ -53,7 +53,7 @@ mkdir -p %{buildroot}/usr/local/nexthop_bsp/%{kver}
 mkdir -p %{buildroot}/lib/modules/%{kver}/extra/nexthop
 
 # Install kernel modules
-install -m 644 kmods/*.ko kmods/backports/*.ko %{buildroot}/lib/modules/%{kver}/extra/nexthop/
+install -m 644 kmods/*.ko %{buildroot}/lib/modules/%{kver}/extra/nexthop/
 
 # Install configuration and scripts
 install -m 644 kmods/scripts/kmods.json %{buildroot}/usr/local/nexthop_bsp/%{kver}/

@@ -244,6 +244,7 @@ static const struct fan_card_status_addr m4062nhp_fpga1_fan = {
 	.fans = m4062nhp_fpga1_fans,
 };
 
+#ifdef NH_USE_INTERRUPTS
 /* Interrupt topology: 3 MSI vectors, 74 masters */
 static const struct nh_fpga_msi_domain_cfg m4062nhp_fpga1_msi_domains[] = {
 	{ .chip_name = "m4062-fpga1-msi-0",
@@ -274,6 +275,7 @@ static const struct nh_fpga_irq_cfg m4062nhp_fpga1_irq_cfg = {
 	.ref_clk_hz = 25000000,
 	.min_fpga_version = 0x00,
 };
+#endif
 
 const struct nh_platform_cfg nh_platform_m4062nhp_fpga1 = {
 	.device_id = NH_FPGA_DEVICE_M4062NHP_FPGA1,
@@ -284,7 +286,9 @@ const struct nh_platform_cfg nh_platform_m4062nhp_fpga1 = {
 	.mux_count = ARRAY_SIZE(m4062nhp_fpga1_mux),
 	.port_led_cfg = m4062nhp_fpga1_port_led,
 	.num_ports_per_led = 128,
+#ifdef NH_USE_INTERRUPTS
 	.irq_cfg = &m4062nhp_fpga1_irq_cfg,
+#endif
 	.dual_color_per_led = true,
 	.led_to_id = m4062nhp_led_to_id,
 	.led_to_id_len = ARRAY_SIZE(m4062nhp_led_to_id),

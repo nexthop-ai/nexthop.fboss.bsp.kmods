@@ -248,6 +248,7 @@ static const struct xcvr_ctrl_config m4062nhp_fpga0_xcvr = {
 	.num_groups = ARRAY_SIZE(m4062nhp_fpga0_xcvr_groups),
 };
 
+#ifdef NH_USE_INTERRUPTS
 /* Interrupt topology: 3 MSI vectors, 68 masters */
 static const struct nh_fpga_msi_domain_cfg m4062nhp_fpga0_msi_domains[] = {
 	{ .chip_name = "m4062-fpga0-msi-0",
@@ -278,6 +279,7 @@ static const struct nh_fpga_irq_cfg m4062nhp_fpga0_irq_cfg = {
 	.ref_clk_hz = 25000000,
 	.min_fpga_version = 0x00,
 };
+#endif
 
 const struct nh_platform_cfg nh_platform_m4062nhp_fpga0 = {
 	.device_id = NH_FPGA_DEVICE_M4062NHP_FPGA0,
@@ -293,6 +295,8 @@ const struct nh_platform_cfg nh_platform_m4062nhp_fpga0 = {
 	.asic_temp_cfg = &m4062nhp_fpga0_asic_temp,
 	.psu_present_cfg = &m4062nhp_fpga0_psu,
 	.xcvr_cfg = &m4062nhp_fpga0_xcvr,
-	/* fan_cfg: NULL/0. */
+#ifdef NH_USE_INTERRUPTS
 	.irq_cfg = &m4062nhp_fpga0_irq_cfg,
+#endif
+	/* fan_cfg: NULL/0. */
 };
