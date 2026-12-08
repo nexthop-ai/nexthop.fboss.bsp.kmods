@@ -41,28 +41,45 @@ struct psu_fw_cfg {
 };
 
 /*
- * Per-platform layout of the PSU-present register.
+ * One PSU's bits in the status register. present is required. The others are
+ * optional: leave one at 0 if the FPGA doesn't report it, and then it must be
+ * 0 for every PSU.
  *
- * A single 32-bit register within the aux device's CSR block carries one
- * presence bit per PSU. The CSR block base is set by the fpgaIpBlockConfig
- * csrOffset in platform_manager.json; present_reg_offset is relative to
- * that base.
+ * vin_ok / pwr_ok: active high. Add psu<N>_vin_ok / psu<N>_pwr_ok, and
+ * psu<N>_ok (present && vin_ok && pwr_ok) when both set.
  *
- * num_psus: number of entries in present_masks.
+ * alert_l: SMBALERT_L (0 = alert). Adds psu<N>_alert_l, which reads 1 for an
+ * empty bay. CRPS PSUs can latch SMBALERT# until their PAGE 1 status is
+ * cleared, so a read that finds the alert asserted also sends that clear and
+ * the file follows the live condition. Needs fw_cfg for the PSU's I2C address.
+ */
+struct psu_status_bits {
+	u32 present;
+	u32 vin_ok;
+	u32 pwr_ok;
+	u32 alert_l;
+};
+
+/*
+ * Per-platform layout of the PSU status register.
  *
- * active_low: when true the hardware bit reads 0 for "present", so the driver
+ * A single 32-bit register within the aux device's CSR block carries the
+ * status bits of every PSU. The CSR block base is set by the
+ * fpgaIpBlockConfig csrOffset in platform_manager.json; present_reg_offset is
+ * relative to that base.
+ *
+ * num_psus: number of entries in psus.
+ *
+ * active_low: when true the present bit reads 0 for "present", so the driver
  * inverts it before reporting.
  *
- * vin_ok_masks / pwr_ok_masks: optional, active high. Add psu<N>_vin_ok /
- * psu<N>_pwr_ok, and psu<N>_ok (present && vin_ok && pwr_ok) when both set.
+ * psus: indexed by PSU number - 1.
  */
 struct psu_present_cfg {
 	u32 present_reg_offset;
 	u8 num_psus;
 	bool active_low;
-	const u32 *present_masks;
-	const u32 *vin_ok_masks;
-	const u32 *pwr_ok_masks;
+	const struct psu_status_bits *psus;
 	const struct psu_fw_cfg *fw_cfg;
 };
 
