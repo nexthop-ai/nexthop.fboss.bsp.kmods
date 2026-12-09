@@ -35,6 +35,7 @@ struct nh_fpga_pci_dev {
 	struct mutex lock;
 	struct mutex
 		led_reg_lock; /**< LED register RMW lock, shared by the LED drivers */
+	struct mutex asic_pwr_lock;
 	int minor;
 	struct list_head aux_dev_list;
 

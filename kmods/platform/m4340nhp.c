@@ -364,6 +364,11 @@ static const struct psu_present_cfg m4340nhp_psu = {
  * temperatures are read from I2C sensors.
  * ============================================================================ */
 
+static const struct nh_asic_pwr_cfg m4340nhp_asic_pwr = {
+	.reg = 0x90,
+	.pwr_on_bit = 9,
+};
+
 #ifdef NH_USE_INTERRUPTS
 /*
  * Interrupt topology (interrupt-driven i2c-xiic): the first three of the
@@ -415,6 +420,7 @@ const struct nh_platform_cfg nh_platform_m4340nhp = {
 	.mux_cfg = m4340nhp_mux,
 	.mux_count = ARRAY_SIZE(m4340nhp_mux),
 	.psu_present_cfg = &m4340nhp_psu,
+	.asic_pwr_cfg = &m4340nhp_asic_pwr,
 #ifdef NH_USE_INTERRUPTS
 	.irq_cfg = &m4340nhp_irq_cfg,
 #endif

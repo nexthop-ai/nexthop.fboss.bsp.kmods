@@ -35,6 +35,7 @@ static const struct pci_device_id nh_fpga_pci_ids[] = {
 #include "../nh_fpga_psu.h"
 #include "../nh_fpga_irq.h"
 #include "../nh_fpga_flash_sel.h"
+#include "../nh_fpga_asic_pwr.h"
 
 /* Common LED color indices for bicolor system LEDs */
 enum nh_led_bicolor {
@@ -98,6 +99,9 @@ struct nh_platform_cfg {
 
 	/* Switch card config-flash mux; NULL if this FPGA has none. */
 	const struct nh_flash_sel_cfg *flash_sel_cfg;
+
+	/* Switch ASIC power control; NULL if this FPGA has none. */
+	const struct nh_asic_pwr_cfg *asic_pwr_cfg;
 };
 
 /**

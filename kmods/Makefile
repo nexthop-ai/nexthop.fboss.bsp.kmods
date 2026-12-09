@@ -21,6 +21,7 @@ ifneq ($(KERNELRELEASE),)
     # nh_fpga_irq.o and backports/bp4f_i2c_xiic.o are not built while the
     # I2C masters are polled.
     fbiob_pci-objs := nh_fpga_fbiob_main.o nh_fpga_aux.o \
+                      nh_fpga_asic_pwr.o \
                       $(nh_platform_objs)
 
     nh_fpga_i2c-objs := nh_fpga_i2c_main.o fpga_axi_iic_common.o \

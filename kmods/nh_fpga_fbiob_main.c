@@ -169,6 +169,7 @@ static int nh_fpga_pci_probe(struct pci_dev *pdev,
 	fbiob_dev->pdev = pdev;
 	mutex_init(&fbiob_dev->lock);
 	mutex_init(&fbiob_dev->led_reg_lock);
+	mutex_init(&fbiob_dev->asic_pwr_lock);
 
 	ret = pci_enable_device(pdev);
 	if (ret) {
@@ -315,6 +316,7 @@ static struct pci_driver nh_fpga_pci_driver = {
 	.id_table = nh_fpga_pci_ids,
 	.probe = nh_fpga_pci_probe,
 	.remove = nh_fpga_pci_remove,
+	.dev_groups = nh_fpga_asic_pwr_groups,
 };
 
 static int __init nh_fpga_pci_init(void)
